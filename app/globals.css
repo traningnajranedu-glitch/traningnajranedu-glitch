@@ -79,3 +79,28 @@
   height: 16px;
   flex: 0 0 16px;
 }
+
+.attendanceLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 9px 14px;
+  border-radius: 9px;
+  background: #e6f3ee;
+  color: #145943;
+  font-weight: 700;
+  text-decoration: none;
+}
+.attendanceCard { max-width: 520px; }
+.attendanceFields { display: grid; gap: 10px; }
+.attendanceFields input, .attendanceFields button { padding: 12px; border-radius: 8px; }
+.attendanceFields input { border: 1px solid #94a3a8; }
+.attendanceFields button:disabled { opacity: .55; cursor: default; }
+.attendanceTable { overflow-x: auto; }
+.attendanceTable table { width: 100%; min-width: 530px; border-collapse: collapse; }
+.attendanceTable th, .attendanceTable td {
+  padding: 12px;
+  text-align: right;
+  border-bottom: 1px solid #e5e9ef;
+}
