@@ -20,6 +20,9 @@ export default function Home(){
  const [email,setEmail]=useState(""),[password,setPassword]=useState(""),[authError,setAuthError]=useState("");
  const [tab,setTab]=useState<Tab>("overview"),[civil,setCivil]=useState(""),[verified,setVerified]=useState<string|null>(null);
  const [trainees,setTrainees]=useState<Trainee[]>([]),[search,setSearch]=useState(""),[open,setOpen]=useState(false),[editing,setEditing]=useState<Trainee|null>(null);
+ const [selectedTrainees,setSelectedTrainees]=useState<Set<string>>(new Set());
+ const [removingTrainees,setRemovingTrainees]=useState(false);
+ const selectAllRef=useRef<HTMLInputElement>(null);
  const [form,setForm]=useState(emptyForm),[error,setError]=useState(""),[saving,setSaving]=useState(false),[message,setMessage]=useState("");
  const [importing,setImporting]=useState(false),[importSummary,setImportSummary]=useState<{ok:number;failed:number;errors:string[]}|null>(null);
  const [banks,setBanks]=useState<any[]>([]),[bankOpen,setBankOpen]=useState(false),[bankEditing,setBankEditing]=useState<any|null>(null),[bankName,setBankName]=useState(""),[bankDescription,setBankDescription]=useState("");
@@ -28,12 +31,64 @@ export default function Home(){
  const [exams,setExams]=useState<any[]>([]),[results,setResults]=useState<any[]>([]),[resultsLoading,setResultsLoading]=useState(false),[resultExam,setResultExam]=useState(""),[examOpen,setExamOpen]=useState(false),[examEditing,setExamEditing]=useState<any|null>(null),[examTitle,setExamTitle]=useState(""),[examDescription,setExamDescription]=useState(""),[examInstructions,setExamInstructions]=useState(""),[examDuration,setExamDuration]=useState("30"),[examPassScore,setExamPassScore]=useState("60"),[examMaxAttempts,setExamMaxAttempts]=useState("1"),[examShuffleQ,setExamShuffleQ]=useState(true),[examShuffleC,setExamShuffleC]=useState(true),[examStart,setExamStart]=useState(""),[examEnd,setExamEnd]=useState(""),[examBank,setExamBank]=useState(""),[examQuestionIds,setExamQuestionIds]=useState<string[]>([]),[examSaving,setExamSaving]=useState(false);
  const fileRef=useRef<HTMLInputElement>(null);
 
- const loadTrainees=async()=>{setError("");const {data,error}=await supabase.from("trainees").select("id,civil_id,full_name,mobile,organization,department,course_name,active").order("full_name");if(error){setError(error.message);return}setTrainees((data||[]) as Trainee[])};
- useEffect(()=>{let mounted=true;supabase.auth.getSession().then(async({data})=>{if(!mounted)return;const logged=!!data.session;setSession(logged);if(logged){await loadTrainees();await loadQuestionData()}setLoading(false)});const {data:{subscription}}=supabase.auth.onAuthStateChange(async(_e,s)=>{setSession(!!s);if(s){await loadTrainees();await loadQuestionData()}else{setTrainees([]);setBanks([]);setQuestions([])}});return()=>{mounted=false;subscription.unsubscribe()}},[]);
+ const loadTrainees=async()=>{
+   setError("");
+   const rows:Trainee[]=[];
+   let lastId:string|undefined;
+   while(true){
+     let query=supabase.from("trainees").select("id,civil_id,full_name,mobile,organization,department,course_name,active").order("id").limit(200);
+     if(lastId)query=query.gt("id",lastId);
+     const {data,error}=await query;
+     if(error){setError(error.message);return}
+     if(!data.length)break;
+     rows.push(...data);
+     lastId=data[data.length-1].id;
+   }
+   setTrainees(rows.sort((a,b)=>a.full_name.localeCompare(b.full_name,"ar")));
+ };
+ useEffect(()=>{let mounted=true;supabase.auth.getSession().then(async({data})=>{if(!mounted)return;const logged=!!data.session;setSession(logged);if(logged){await loadTrainees();await loadQuestionData()}setLoading(false)});const {data:{subscription}}=supabase.auth.onAuthStateChange(async(_e,s)=>{setSession(!!s);if(s){await loadTrainees();await loadQuestionData()}else{setSelectedTrainees(new Set());setTrainees([]);setBanks([]);setQuestions([])}});return()=>{mounted=false;subscription.unsubscribe()}},[]);
  const login=async()=>{setAuthError("");setAuthLoading(true);const {error}=await supabase.auth.signInWithPassword({email,password});if(error)setAuthError("بيانات الدخول غير صحيحة أو الحساب غير مصرح له كمدير.");setAuthLoading(false)};
  const logout=async()=>{await supabase.auth.signOut();setSession(false)};
  const saveTrainee=async()=>{setError("");setMessage("");if(!/^\d{10}$/.test(form.civil_id)){setError("السجل المدني يجب أن يتكون من 10 أرقام.");return}if(!form.full_name.trim()){setError("اسم المتدرب مطلوب.");return}setSaving(true);const payload={civil_id:form.civil_id,full_name:form.full_name.trim(),mobile:form.mobile.trim()||null};const result=editing?await supabase.from("trainees").update(payload).eq("id",editing.id):await supabase.from("trainees").insert(payload);if(result.error){setError(result.error.message);setSaving(false);return}await loadTrainees();setSaving(false);setOpen(false);setEditing(null);setForm(emptyForm);setMessage(editing?"تم تحديث بيانات المتدرب.":"تم حفظ المتدرب في قاعدة البيانات.")};
- const removeTrainee=async(id:string)=>{if(!confirm("هذا المتدرب قد تكون له نتائج اختبارات. سيتم التحقق أولًا، وإذا كانت له محاولات محفوظة سيتم تعطيل حسابه بدل حذف سجله حتى لا تضيع النتائج. هل تريد المتابعة؟"))return;setError("");const {count,error:countError}=await supabase.from("attempts").select("id",{count:"exact",head:true}).eq("trainee_id",id);if(countError){setError(countError.message);return}if((count||0)>0){const {error}=await supabase.from("trainees").update({active:false}).eq("id",id);if(error){setError(error.message);return}await loadTrainees();setMessage("لدى المتدرب نتائج/محاولات محفوظة، لذلك تم تعطيل حسابه بدل حذفه للحفاظ على السجل والدرجات.");return}const {error}=await supabase.from("trainees").delete().eq("id",id);if(error){setError(error.message);return}await loadTrainees();setMessage("تم حذف المتدرب.")};
+ const removeTrainees=async(ids:string[])=>{
+   if(removingTrainees||!ids.length)return;
+   if(!confirm(`هل تريد حذف سجلات المتدربين المحددين (${ids.length})؟ إذا كانت للمتدرب محاولات اختبار محفوظة فسيُعطّل حسابه وتُحفظ نتائجه. حذف السجل قد يزيل أيضًا تسليمات الأبحاث المرتبطة به.`))return;
+   setRemovingTrainees(true);
+   setError("");
+   setMessage("");
+   const completed=new Set<string>();
+   const failures=new Set<string>();
+   const disabledIds=new Set<string>();
+   let deleted=0,disabled=0;
+   try{
+     for(let offset=0;offset<ids.length;offset+=5){
+       await Promise.all(ids.slice(offset,offset+5).map(async id=>{
+         try{
+           const {count,error}=await supabase.from("attempts").select("id",{count:"exact",head:true}).eq("trainee_id",id);
+           if(error||count===null)throw new Error(error?.message||"تعذر التحقق من محاولات الاختبار.");
+           const action=count>0
+             ? supabase.from("trainees").update({active:false}).eq("id",id)
+             : supabase.from("trainees").delete().eq("id",id);
+           const result=await action.select("id").maybeSingle();
+           if(result.error||!result.data)throw new Error(result.error?.message||"لم يسمح النظام بتعديل السجل.");
+           if(count>0){disabled++;disabledIds.add(id);}
+           else deleted++;
+           completed.add(id);
+         }catch(error){
+           failures.add(error instanceof Error?error.message:"تعذر إكمال العملية.");
+         }
+       }));
+     }
+     setSelectedTrainees(previous=>new Set([...previous].filter(id=>!completed.has(id))));
+     setTrainees(previous=>previous.filter(t=>!completed.has(t.id)||disabledIds.has(t.id)).map(t=>disabledIds.has(t.id)?{...t,active:false}:t));
+     await loadTrainees();
+     const summary=`تم حذف ${deleted} من المتدربين وتعطيل ${disabled} ممن لديهم محاولات محفوظة.`;
+     if(failures.size)setError(`${summary} تعذر إكمال العملية لـ ${ids.length-completed.size} سجل. ${[...failures].join(" ")}`);
+     else setMessage(summary);
+   }finally{
+     setRemovingTrainees(false);
+   }
+ };
  const toggleActive=async(t:Trainee)=>{const {error}=await supabase.from("trainees").update({active:!t.active}).eq("id",t.id);if(error){setError(error.message);return}await loadTrainees()};
  const loadQuestionData=async()=>{
    const [bq,qq,cq,eq]=await Promise.all([
@@ -121,12 +176,40 @@ export default function Home(){
  const verifyCivil=async()=>{setVerified(null);setError("");if(!/^\d{10}$/.test(civil)){setError("أدخل رقم سجل مدني مكونًا من 10 أرقام.");return}const {data,error}=await supabase.from("trainees").select("full_name,active").eq("civil_id",civil).maybeSingle();if(error){setError(error.message);return}if(!data){setVerified("not_found");return}setVerified(data.active?"active":"inactive")};
  const openAdd=()=>{setEditing(null);setForm(emptyForm);setError("");setOpen(true)},openEdit=(t:Trainee)=>{setEditing(t);setForm({civil_id:t.civil_id,full_name:t.full_name,mobile:t.mobile||""});setError("");setOpen(true)};
  const filtered=trainees.filter(t=>(t.full_name+" "+t.civil_id).includes(search.trim()));
+ const selectedVisible=filtered.filter(t=>selectedTrainees.has(t.id));
+ const allSelected=filtered.length>0&&selectedVisible.length===filtered.length;
+ useEffect(()=>{
+   if(selectAllRef.current)selectAllRef.current.indeterminate=selectedVisible.length>0&&!allSelected;
+ },[selectedVisible.length,allSelected,tab]);
+
  if(loading)return <main className="authScreen"><div className="authBox"><h2>منصة اختبار المتدربين</h2><p>جاري الاتصال بقاعدة البيانات...</p></div></main>;
  if(!session)return <main className="authScreen" dir="rtl"><div className="authBox"><div className="shield">أ</div><h1>منصة اختبار المتدربين</h1><p>الأمن العام · دخول مدير النظام</p><label>البريد الإلكتروني<input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="admin@example.com"/></label><label>كلمة المرور<input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="••••••••"/></label>{authError&&<div className="error">{authError}</div>}<button className="primary full" onClick={login} disabled={authLoading}>{authLoading?"جاري الدخول...":"دخول"}</button><small>يجب أن يكون الحساب موجودًا في Supabase Auth ومضافًا إلى ملف مدير النظام.</small></div></main>;
  const nav=[["overview","نظرة عامة","⌂"],["trainees","المتدربون","♙"],["questions","بنك الأسئلة","▤"],["exams","الاختبارات","✓"],["results","النتائج والتقارير","▥"]] as const;
  return <main dir="rtl"><header className="top"><div className="brand"><div className="shield">أ</div><div><h1>منصة اختبار المتدربين</h1><span>الأمن العام</span></div></div><div className="user">مدير النظام <button className="logout" onClick={logout}>خروج</button></div></header><div className="shell"><aside><div className="sideTitle">لوحة التحكم</div>{nav.map(([id,label,icon])=><button key={id} className={tab===id?"active":""} onClick={()=>setTab(id)}><i>{icon}</i>{label}</button>)}<a href="/admin/research" style={{display:"block",padding:"12px 14px",marginTop:8,borderRadius:10,background:"#eef8f5",color:"#087f69",fontWeight:800,textDecoration:"none"}}>▣ إدارة الأبحاث العلمية</a><div className="sideBottom"><small>نظام اختبار المتدربين</small><strong>الإصدار 1.0</strong></div></aside><section className="content">{error&&<div className="error pageError">{error}</div>}{message&&<div className="success">{message}</div>}
  {tab==="overview"&&<><div className="welcome"><div><p>مرحبًا بك في لوحة إدارة الاختبارات</p><h2>منصة اختبار المتدربين – الأمن العام</h2><span>إدارة المتدربين والاختبارات والنتائج من مكان واحد.</span></div><button onClick={()=>setTab("exams")} className="primary">+ إنشاء اختبار</button></div><div className="cards">{[["المتدربون",String(trainees.length),"👥"],["بنوك الأسئلة",String(banks.length),"▤"],["الاختبارات المنشورة","0","✓"],["محاولات الاختبار","0","◷"]].map(c=><div className="card" key={c[0]}><div className="icon">{c[2]}</div><div><small>{c[0]}</small><strong>{c[1]}</strong></div></div>)}</div><div className="grid2"><div className="panel"><div className="panelHead"><h3>التحقق من السجل المدني</h3><span>قاعدة البيانات</span></div><p>تحقق من رقم السجل المدني من بيانات المتدربين المسجلة في Supabase.</p><div className="verify"><input inputMode="numeric" maxLength={10} value={civil} onChange={e=>{setCivil(e.target.value.replace(/\D/g,""));setVerified(null)}} placeholder="أدخل رقم السجل المدني"/><button onClick={verifyCivil}>تحقق</button></div>{verified==="active"&&<div className="success">✓ المتدرب موجود وحسابه نشط.</div>}{verified==="inactive"&&<div className="hint">المتدرب موجود لكن حسابه غير نشط.</div>}{verified==="not_found"&&<div className="hint">لا يوجد متدرب بهذا السجل المدني.</div>}</div><div className="panel"><div className="panelHead"><h3>حالة الاتصال</h3><span>Supabase</span></div><ul><li>إدارة المتدربين مرتبطة بقاعدة البيانات</li><li>القراءة والإضافة والتعديل والحذف عبر RLS</li><li>التحقق بالسجل المدني يتم من قاعدة البيانات</li><li>دخول المدير عبر Supabase Auth</li></ul></div></div></>}
- {tab==="trainees"&&<div><div className="sectionHead"><div><h2>إدارة المتدربين</h2><p className="sectionHint">إضافة فردية أو استيراد الاسم والسجل المدني وبيانات المتدربين من Excel.</p></div><div className="headActions"><button className="secondary" onClick={downloadExcelTemplate}>تحميل نموذج Excel</button><button className="secondary" onClick={()=>fileRef.current?.click()} disabled={importing}>{importing?"جاري الاستيراد...":"استيراد Excel"}</button><button className="primary" onClick={openAdd}>+ إضافة متدرب</button><input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" style={{display:"none"}} onChange={e=>{const f=e.target.files?.[0];if(f)importExcel(f)}}/></div></div><div className="panel"><div className="importHelp">يمكن أن يحتوي الملف على الأعمدة: <b>الاسم الرباعي</b> و<b>السجل المدني</b>، ويمكن إضافة الجوال والجهة والإدارة والدورة. السجل المدني هو مفتاح المطابقة، لذلك تحديث الملف لا ينشئ سجلات مكررة.</div>{importSummary&&<div className="importSummary"><b>نتيجة الاستيراد:</b> {importSummary.ok} سجل تم إدخاله/تحديثه، و{importSummary.failed} صف غير صالح.{importSummary.errors.length>0&&<details><summary>عرض الأخطاء</summary><ul>{importSummary.errors.map((x,i)=><li key={i}>{x}</li>)}</ul></details>}</div>}<div className="tableHead"><b>المتدربون ({filtered.length})</b><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="بحث بالاسم أو السجل المدني"/></div>{filtered.length===0?<div className="empty">لا توجد بيانات مطابقة.</div>:<div className="trainees">{filtered.map(t=><div className="rowItem" key={t.id}><span><b>{t.full_name}</b><small>{t.civil_id} · {t.mobile||"بدون جوال"}</small></span><div className="rowActions"><em>{t.active?"نشط":"غير نشط"}</em><button onClick={()=>toggleActive(t)}>{t.active?"تعطيل":"تفعيل"}</button><button onClick={()=>openEdit(t)}>تعديل</button><button className="danger" onClick={()=>removeTrainee(t.id)}>حذف</button></div></div>)}</div>}</div></div>}
+ {tab==="trainees"&&<div><div className="sectionHead"><div><h2>إدارة المتدربين</h2><p className="sectionHint">إضافة فردية أو استيراد الاسم والسجل المدني وبيانات المتدربين من Excel.</p></div><div className="headActions"><button className="secondary" onClick={downloadExcelTemplate}>تحميل نموذج Excel</button><button className="secondary" onClick={()=>fileRef.current?.click()} disabled={importing||removingTrainees}>{importing?"جاري الاستيراد...":"استيراد Excel"}</button><button className="primary" onClick={openAdd} disabled={removingTrainees}>+ إضافة متدرب</button><input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" style={{display:"none"}} onChange={e=>{const f=e.target.files?.[0];if(f)importExcel(f)}}/></div></div><div className="panel"><div className="importHelp">يمكن أن يحتوي الملف على الأعمدة: <b>الاسم الرباعي</b> و<b>السجل المدني</b>، ويمكن إضافة الجوال والجهة والإدارة والدورة. السجل المدني هو مفتاح المطابقة، لذلك تحديث الملف لا ينشئ سجلات مكررة.</div>{importSummary&&<div className="importSummary"><b>نتيجة الاستيراد:</b> {importSummary.ok} سجل تم إدخاله/تحديثه، و{importSummary.failed} صف غير صالح.{importSummary.errors.length>0&&<details><summary>عرض الأخطاء</summary><ul>{importSummary.errors.map((x,i)=><li key={i}>{x}</li>)}</ul></details>}</div>}<div className="tableHead"><b>المتدربون ({filtered.length})</b><input value={search} disabled={removingTrainees} onChange={e=>{setSearch(e.target.value);setSelectedTrainees(new Set());}} placeholder="بحث بالاسم أو السجل المدني"/></div>
+ <div className="traineeBulkActions">
+   <label><input ref={selectAllRef} type="checkbox" checked={allSelected} disabled={!filtered.length||removingTrainees}
+     onChange={e=>setSelectedTrainees(new Set(e.target.checked?filtered.map(t=>t.id):[]))}/>
+     {search.trim()?"تحديد جميع نتائج البحث":"تحديد جميع المتدربين"}
+   </label>
+   <button type="button" className="danger" disabled={!selectedVisible.length||removingTrainees||importing}
+     onClick={()=>removeTrainees(selectedVisible.map(t=>t.id))}>
+     {removingTrainees?"جارٍ معالجة الحذف…":`حذف المحددين (${selectedVisible.length})`}
+   </button>
+ </div>{filtered.length===0?<div className="empty">لا توجد بيانات مطابقة.</div>:<div className="trainees">{filtered.map(t=><div className="rowItem" key={t.id}><label className="traineeSelection">
+   <input type="checkbox" checked={selectedTrainees.has(t.id)} disabled={removingTrainees}
+     onChange={e=>{
+       const checked=e.target.checked;
+       setSelectedTrainees(previous=>{
+         const next=new Set(previous);
+         if(checked)next.add(t.id);
+         else next.delete(t.id);
+         return next;
+       });
+     }}/>
+   <span><b>{t.full_name}</b><small>{t.civil_id} · {t.mobile||"بدون جوال"}</small></span>
+ </label><div className="rowActions"><em>{t.active?"نشط":"غير نشط"}</em><button onClick={()=>toggleActive(t)} disabled={removingTrainees}>{t.active?"تعطيل":"تفعيل"}</button><button onClick={()=>openEdit(t)} disabled={removingTrainees}>تعديل</button><button className="danger" disabled={removingTrainees||importing} onClick={()=>removeTrainees([t.id])}>حذف</button></div></div>)}</div>}</div></div>}
  {tab==="questions"&&<div>
  <div className="sectionHead"><div><h2>بنك الأسئلة وإدارة الأسئلة</h2><p className="sectionHint">إدارة البنوك والأسئلة والخيارات ومراجعة الأسئلة قبل اعتمادها للاختبارات.</p></div><div className="headActions"><button className="secondary" onClick={openBankAdd}>+ بنك أسئلة</button><button type="button" className="secondary" onClick={openAIGenerator}>✦ توليد بالذكاء الاصطناعي</button><button className="primary" onClick={resetQuestion} disabled={!banks.length}>+ إضافة سؤال</button></div></div>
  <div className="questionGrid">
