@@ -76,6 +76,14 @@ export default function AdminAttendance() {
           onClick={() => void changePhase(next)}>
           {next === "entry" ? "فتح تسجيل الدخول" : next === "exit" ? "فتح تسجيل الخروج" : "إغلاق التحضير"}
         </button>}
+        {report && phase === "closed" && date === todayInRiyadh() && <>
+          <button type="button" className="primary" disabled={busy} onClick={() => void changePhase("entry")}>
+            إعادة فتح تسجيل الدخول
+          </button>
+          <button type="button" className="secondary" disabled={busy} onClick={() => void changePhase("exit")}>
+            إعادة فتح تسجيل الخروج
+          </button>
+        </>}
       </div>
       {error && <p role="alert" className="danger">{error}</p>}
       {report && <>
