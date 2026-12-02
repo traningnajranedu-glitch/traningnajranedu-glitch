@@ -14,7 +14,7 @@ export default function ExamPage(){
  const submit=async(auto=false)=>{if(submitRef.current)return;submitRef.current=true;setSubmitting(true);setError("");try{const r=await fetch("/api/exam",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"submit",attempt_id:attempt.id,answers:Object.entries(answerRef.current).map(([question_id,choice_id])=>({question_id,choice_id}))})});const d=await r.json();if(!r.ok)throw new Error(d.error);setResult(d);setAttempt(null);}catch(e:any){setError(e.message)}finally{submitRef.current=false;setSubmitting(false)}};
  useEffect(()=>{const update=()=>setOnline(navigator.onLine);update();window.addEventListener("online",update);window.addEventListener("offline",update);return()=>{window.removeEventListener("online",update);window.removeEventListener("offline",update)}},[]);
  const fmt=(s:number)=>String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0");
- useEffect(()=>{if(!result)return;const t=setTimeout(()=>{try{window.close();}catch{}},5000);return()=>clearTimeout(t)},[result]);
+
 
  const answered=questions.filter(q=>Boolean(answers[q.id])).length;
  const question=questions[current];
