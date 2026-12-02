@@ -1,60 +1,35 @@
 "use client";
-import {useEffect,useState} from "react";
+import {useEffect,useRef,useState} from "react";
+import "./exam-modern.css";
 
 type Choice={id:string;question_id:string;choice_text:string};
 type Question={id:string;question_text:string;question_type:string;points:number;choices:Choice[]};
 export default function ExamPage(){
+ const [current,setCurrent]=useState(0),[review,setReview]=useState(false),[online,setOnline]=useState(true);
+ const answerRef=useRef<Record<string,string>>({}),submitRef=useRef(false);
  const [civil,setCivil]=useState(""),[trainee,setTrainee]=useState<any>(null),[exams,setExams]=useState<any[]>([]),[loading,setLoading]=useState(false),[error,setError]=useState(""),[selected,setSelected]=useState<any>(null),[attempt,setAttempt]=useState<any>(null),[questions,setQuestions]=useState<Question[]>([]),[answers,setAnswers]=useState<Record<string,string>>({}),[seconds,setSeconds]=useState(0),[result,setResult]=useState<any>(null),[submitting,setSubmitting]=useState(false);
  const verify=async()=>{setError("");setLoading(true);try{const r=await fetch("/api/exam",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"verify",civil_id:civil})});const d=await r.json();if(!r.ok)throw new Error(d.error);setTrainee(d.trainee);setExams(d.exams||[]);}catch(e:any){setError(e.message)}finally{setLoading(false)}};
- const start=async(ex:any)=>{setError("");setLoading(true);try{const r=await fetch("/api/exam",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"start",civil_id:civil,exam_id:ex.id})});const d=await r.json();if(!r.ok)throw new Error(d.error);setSelected(d.exam);setAttempt(d.attempt);setQuestions(d.questions);setSeconds(Math.max(0,Math.floor((new Date(d.attempt.expires_at).getTime()-Date.now())/1000)));setAnswers({});}catch(e:any){setError(e.message)}finally{setLoading(false)}};
+ const start=async(ex:any)=>{setError("");setLoading(true);try{const r=await fetch("/api/exam",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"start",civil_id:civil,exam_id:ex.id})});const d=await r.json();if(!r.ok)throw new Error(d.error);setSelected(d.exam);setAttempt(d.attempt);setQuestions(d.questions);setSeconds(Math.max(0,Math.floor((new Date(d.attempt.expires_at).getTime()-Date.now())/1000)));setAnswers({});answerRef.current={};setCurrent(0);setReview(false);}catch(e:any){setError(e.message)}finally{setLoading(false)}};
  useEffect(()=>{if(!attempt||result)return;const t=setInterval(()=>{const left=Math.max(0,Math.floor((new Date(attempt.expires_at).getTime()-Date.now())/1000));setSeconds(left);if(left===0){clearInterval(t);submit(true)}},1000);return()=>clearInterval(t)},[attempt,result]);
- const submit=async(auto=false)=>{if(submitting)return;setSubmitting(true);setError("");try{const r=await fetch("/api/exam",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"submit",attempt_id:attempt.id,answers:Object.entries(answers).map(([question_id,choice_id])=>({question_id,choice_id}))})});const d=await r.json();if(!r.ok)throw new Error(d.error);setResult(d);setAttempt(null);}catch(e:any){setError(e.message)}finally{setSubmitting(false)}};
+ const submit=async(auto=false)=>{if(submitRef.current)return;submitRef.current=true;setSubmitting(true);setError("");try{const r=await fetch("/api/exam",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"submit",attempt_id:attempt.id,answers:Object.entries(answerRef.current).map(([question_id,choice_id])=>({question_id,choice_id}))})});const d=await r.json();if(!r.ok)throw new Error(d.error);setResult(d);setAttempt(null);}catch(e:any){setError(e.message)}finally{submitRef.current=false;setSubmitting(false)}};
+ useEffect(()=>{const update=()=>setOnline(navigator.onLine);update();window.addEventListener("online",update);window.addEventListener("offline",update);return()=>{window.removeEventListener("online",update);window.removeEventListener("offline",update)}},[]);
  const fmt=(s:number)=>String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0");
- useEffect(()=>{if(!result)return;const t=setTimeout(()=>{try{window.close();}catch{}},5000);return()=>clearTimeout(t)},[result]);
- if(result){
-  return <main className="examScreen nationalDayScreen" dir="rtl"><div className="nationalDayGlow nationalDayGlowOne"></div><div className="nationalDayGlow nationalDayGlowTwo"></div><div className="examCard nationalDayCard resultCard"><div className="nationalDayBanner"><div className="nationalDayPattern"></div><div className="nationalDayBadge"><span>96</span><small>اليوم الوطني</small></div><div className="nationalDayBannerText"><strong>اليوم الوطني السعودي 96</strong><span>عزّنا بطبعنا</span></div></div><div className="examLogo nationalExamLogo"><span>✓</span><b>🇸🇦</b></div><div className="nationalDayTitle"><span className="eyebrow">تم استلام الاختبار</span><h1>شكرًا لك، تم تسليم الاختبار بنجاح</h1><p>تم استلام إجاباتك وتسجيل مشاركتك في الاختبار.</p></div><div className="loginWelcome"><div className="loginWelcomeIcon">✓</div><div><strong>نتمنى لك التوفيق والنجاح</strong><span>شكرًا لمشاركتك، ونسأل الله لك دوام التوفيق والنجاح في مسيرتك.</span></div></div><div className="nationalDayValues"><span>🇸🇦 فخر واعتزاز</span><span>•</span><span>96 عامًا من المجد</span><span>•</span><span>عزّنا بطبعنا</span></div><div className="nationalDayFooter"><span>سيتم إغلاق الصفحة تلقائيًا خلال 5 ثوانٍ</span></div></div></main>;
- }
- if(attempt)return <main className="examScreen"><div className="examCard examRun"><div className="examRunHead"><div><h1>{selected.title}</h1><p>{trainee?.full_name} · المحاولة {attempt.attempt_number}</p></div><div className={seconds<60?"timer dangerTimer":"timer"}>⏱ {fmt(seconds)}</div></div>{selected.instructions&&<div className="examInstructions">{selected.instructions}</div>}<div className="runQuestions">{questions.map((q,i)=><div className="runQuestion" key={q.id}><div className="questionNumber">السؤال {i+1} من {questions.length}</div><h2>{q.question_text}</h2><div className="runChoices">{q.choices.map(c=><label key={c.id} className={answers[q.id]===c.id?"runChoice selectedChoice":"runChoice"}><input type="radio" name={q.id} checked={answers[q.id]===c.id} onChange={()=>setAnswers({...answers,[q.id]:c.id})}/><span>{c.choice_text}</span></label>)}</div></div>)}</div><button className="primary full" onClick={()=>{if(confirm("هل أنت متأكد من تسليم الاختبار؟"))submit(false)}} disabled={submitting}>{submitting?"جاري التصحيح...":"تسليم الاختبار"}</button></div></main>;
- return <main className="examScreen nationalDayScreen" dir="rtl">
-  <div className="nationalDayGlow nationalDayGlowOne"></div>
-  <div className="nationalDayGlow nationalDayGlowTwo"></div>
-  <div className="examCard nationalDayCard">
-    <div className="nationalDayBanner">
-      <div className="nationalDayPattern"></div>
-      <div className="nationalDayBadge"><span>96</span><small>اليوم الوطني</small></div>
-      <div className="nationalDayBannerText">
-        <strong>اليوم الوطني السعودي 96</strong>
-        <span>عزّنا بطبعنا</span>
-      </div>
-    </div>
-    <div className="examLogo nationalExamLogo"><span>اختبار</span><b>🇸🇦</b></div>
-    <div className="nationalDayTitle">
-      <span className="eyebrow">منصة الاختبارات الإلكترونية</span>
-      <h1>منصة اختبار المتدربين</h1>
-      <p>الأمن العام</p>
-    </div>
-    <div className="loginWelcome">
-      <div className="loginWelcomeIcon">✓</div>
-      <div>
-        <strong>دخول المتدرب / المختبر</strong>
-        <span>أدخل رقم السجل المدني للتحقق من بياناتك والاطلاع على الاختبارات المتاحة.</span>
-      </div>
-    </div>
-    <label className="examLabel nationalExamLabel">السجل المدني
-      <input inputMode="numeric" maxLength={10} value={civil} onChange={e=>setCivil(e.target.value.replace(/\D/g,""))} placeholder="أدخل رقم السجل المدني — 10 أرقام"/>
-    </label>
-    <button className="primary full nationalPrimary" onClick={verify} disabled={loading||civil.length!==10}>
-      <span>{loading?"جاري التحقق...":"تحقق وابدأ الاختبار"}</span>
-      {!loading&&<span className="buttonArrow">←</span>}
-    </button>
-    {error&&<div className="error nationalError">{error}</div>}
-    <div className="nationalDayValues">
-      <span>🇸🇦 اعتزاز بالوطن</span><span>•</span><span>96 عامًا من المجد</span><span>•</span><span>عزّنا بطبعنا</span>
-    </div>
-    {trainee&&<div className="traineeWelcome nationalTraineeWelcome"><div><b>مرحبًا {trainee.full_name}</b><span>{trainee.civil_id}</span></div><span className="verifiedMark">✓ تم التحقق</span></div>}
-    {trainee&&<div className="availableExams nationalAvailableExams"><h2>الاختبارات المتاحة</h2>{exams.length===0?<div className="empty">لا توجد اختبارات منشورة ومتاحة حاليًا.</div>:exams.map(ex=><div className="availableExam" key={ex.id}><div><b>{ex.title}</b><small>{ex.total_questions} سؤال · {ex.duration_minutes} دقيقة · النجاح {ex.pass_score}% · المحاولات {ex.attempts_used}/{ex.max_attempts}</small>{ex.description&&<small>{ex.description}</small>}</div><button className="primary nationalPrimary smallPrimary" onClick={()=>start(ex)} disabled={!ex.can_attempt||loading}>{ex.can_attempt?"بدء الاختبار":"انتهت المحاولات"}</button></div>)}</div>}
-    <a className="attendanceLink" href="/attendance"><span aria-hidden="true">▦</span> التحضير اليومي</a>
-    <div className="nationalDayFooter"><span>المملكة العربية السعودية</span><span className="footerTree">✦</span><a href="/research" style={{color:"inherit",fontWeight:800,textDecoration:"none"}}>إرفاق البحث العلمي</a><span className="footerTree">✦</span><span>التعلم والإنجاز</span></div>
-  </div>
-</main>;
+
+
+ const answered=questions.filter(q=>Boolean(answers[q.id])).length;
+ const question=questions[current];
+ const progress=questions.length?Math.round(answered/questions.length*100):0;
+ const brand=<div className="psBrand"><div className="psBrandIcon" aria-hidden="true">✦</div><div><strong>الأمن العام</strong><span>منصة اختبارات المتدربين</span></div></div>;
+ if(result)return <main className="psScreen" dir="rtl"><div className="psShell psNarrow"><header className="psHeader">{brand}<span className="psHeaderLabel">الاختبار الإلكتروني</span></header><section className="psCard psResult"><div className="psSuccessIcon">✓</div><span className="psKicker">تم استلام الاختبار</span><h1>تم تسليم إجاباتك بنجاح</h1><p>شكرًا لك، {trainee?.full_name}. تم تسجيل مشاركتك في {result.exam_title||"الاختبار"}.</p><div className="psInfoBox">يمكنك إغلاق الصفحة الآن، ونتمنى لك التوفيق والنجاح.</div><a className="psButton psButtonOutline" href="/attendance">التحضير اليومي</a></section><footer className="psFooter">منصة التدريب الإلكتروني · الأمن العام</footer></div></main>;
+ if(attempt)return <main className="psScreen" dir="rtl"><div className="psShell psWide">
+   <header className="psHeader">{brand}<div className="psTimerBox" role="timer"><span>الوقت المتبقي</span><strong className={seconds<=60?"psTimeDanger":""}>{fmt(seconds)}</strong></div></header>
+   <div className="psExamIntro"><div><span className="psKicker">الاختبار جارٍ الآن</span><h1>{selected?.title}</h1><p>{trainee?.full_name} · المحاولة {attempt.attempt_number}</p></div><span className="psExamCounter">{answered} من {questions.length} تمت الإجابة عنها</span></div>
+   <div className="psProgress" role="progressbar" aria-label="تقدم الإجابات" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}><span style={{width:progress+"%"}}/></div>
+   {!online&&<div className="psAlert" role="alert">لا يوجد اتصال بالإنترنت. يرجى استعادة الاتصال قبل تسليم الاختبار.</div>}
+   {error&&<div className="psAlert" role="alert">{error}</div>}
+   {review?<section className="psCard psReview"><span className="psKicker">المراجعة النهائية</span><h2>مراجعة الإجابات قبل التسليم</h2><p>تمت الإجابة عن {answered} من {questions.length} سؤال. المتبقي {questions.length-answered}.</p><div className="psReviewGrid">{questions.map((q,i)=><button type="button" key={q.id} className={answers[q.id]?"psReviewItem isDone":"psReviewItem"} onClick={()=>{setCurrent(i);setReview(false)}}><span>السؤال {i+1}</span><b>{answers[q.id]?"✓ مجاب":"غير مجاب"}</b></button>)}</div><div className="psActions"><button type="button" className="psButton psButtonOutline" onClick={()=>setReview(false)}>العودة للأسئلة</button><button type="button" className="psButton psButtonPrimary" disabled={submitting||!online} onClick={()=>{if(confirm("هل أنت متأكد من تسليم الاختبار نهائيًا؟"))submit(false)}}>{submitting?"جاري التسليم...":"تسليم الاختبار"}</button></div></section>:
+   <section className="psCard psQuestion"><div className="psQuestionHeading"><span className="psQuestionTag">السؤال {current+1} من {questions.length}</span><span className="psPointTag">{question?.points||1} درجة</span></div>{selected?.instructions&&<details className="psInstructions"><summary>تعليمات الاختبار</summary><p>{selected.instructions}</p></details>}<h2>{question?.question_text}</h2><fieldset className="psChoices"><legend className="psVisuallyHidden">اختر إجابة واحدة</legend>{question?.choices.map((c,i)=><label key={c.id} className={answers[question.id]===c.id?"psChoice isSelected":"psChoice"}><input type="radio" name={question.id} checked={answers[question.id]===c.id} onChange={()=>setAnswers(prev=>{const next={...prev,[question.id]:c.id};answerRef.current=next;return next})}/><span className="psChoiceLetter" aria-hidden="true">{["أ","ب","ج","د","هـ","و"][i]||i+1}</span><span className="psChoiceText">{c.choice_text}</span><span className="psChoiceTick" aria-hidden="true">✓</span></label>)}</fieldset><div className="psQuestionFooter"><div className="psNavigator"><button type="button" className="psButton psButtonOutline" disabled={current===0} onClick={()=>setCurrent(i=>Math.max(0,i-1))}>السابق</button><button type="button" className="psButton psButtonPrimary" onClick={()=>current===questions.length-1?setReview(true):setCurrent(i=>i+1)}>{current===questions.length-1?"مراجعة وتسليم":"السؤال التالي"} ←</button></div><button type="button" className="psTextButton" onClick={()=>setReview(true)}>عرض جميع الأسئلة</button></div></section>}
+   <div className="psStepNav" aria-label="التنقل بين الأسئلة">{questions.map((q,i)=><button type="button" key={q.id} onClick={()=>{setCurrent(i);setReview(false)}} className={["psStep",answers[q.id]?"isDone":"",current===i&&!review?"isCurrent":""].join(" ")} aria-label={"السؤال "+(i+1)}>{i+1}</button>)}</div><footer className="psFooter">يرجى عدم إغلاق الصفحة أو تحديثها قبل تسليم الاختبار.</footer>
+ </div></main>;
+ return <main className="psScreen" dir="rtl"><div className="psShell psNarrow"><header className="psHeader">{brand}<span className="psHeaderLabel">بوابة المتدرب</span></header><section className="psHero"><span className="psKicker">مرحبًا بك في بوابة التدريب</span><h1>اختبارك بخطوات سهلة</h1><p>تحقق من بياناتك، اختر اختبارك المتاح وابدأ مباشرة من الجوال أو الحاسب.</p></section><section className="psCard psLogin"><div className="psLoginHeading"><div className="psLoginSymbol" aria-hidden="true">⌁</div><div><h2>تسجيل دخول المتدرب</h2><p>أدخل رقم السجل المدني لعرض اختباراتك.</p></div></div><form onSubmit={e=>{e.preventDefault();verify()}}><label className="psLabel" htmlFor="civil-id">رقم السجل المدني</label><div className="psInputWrap"><input id="civil-id" type="text" inputMode="numeric" autoComplete="off" maxLength={10} dir="ltr" value={civil} onChange={e=>{setCivil(e.target.value.replace(/[٠-٩]/g,x=>String("٠١٢٣٤٥٦٧٨٩".indexOf(x))).replace(/\D/g,"").slice(0,10));setTrainee(null);setExams([])}} placeholder="رقم الهوية المكون من 10 أرقام"/><span aria-hidden="true">▤</span></div><small className="psHint">{civil.length}/10 أرقام · بعد التحقق ستظهر اختباراتك</small><button type="submit" className="psButton psButtonPrimary psFull" disabled={loading||civil.length!==10}>{loading?"جاري التحقق...":"التحقق وعرض الاختبارات"} <span aria-hidden="true">←</span></button></form>{error&&<div className="psAlert" role="alert">{error}</div>}{trainee&&<div className="psVerified"><div><span>✓ تم التحقق من بياناتك</span><strong>{trainee.full_name}</strong></div><span>أهلًا بك</span></div>}{trainee&&<div className="psAvailable"><h3>الاختبارات المتاحة</h3>{exams.length===0?<p className="psEmpty">لا توجد اختبارات منشورة ومتاحة حاليًا.</p>:exams.map(ex=><article className="psExamItem" key={ex.id}><div><strong>{ex.title}</strong>{ex.description&&<p>{ex.description}</p>}<span>{ex.total_questions} سؤال · {ex.duration_minutes} دقيقة · النجاح {ex.pass_score}%</span><small>المحاولات المستخدمة {ex.attempts_used} من {ex.max_attempts}</small></div><button type="button" className="psButton psButtonPrimary" disabled={!ex.can_attempt||loading} onClick={()=>start(ex)}>{ex.can_attempt?"ابدأ الاختبار":"انتهت المحاولات"}</button></article>)}</div>}</section><div className="psQuickLinks"><a href="/attendance">▦ التحضير اليومي</a><a href="/research">◫ إرفاق البحث العلمي</a></div><footer className="psFooter">منصة التدريب الإلكتروني · الأمن العام</footer></div></main>;
 }
