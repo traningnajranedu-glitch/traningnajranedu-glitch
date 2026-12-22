@@ -48,7 +48,7 @@ ${clipped}`;
   if (!r.ok) throw new Error("تعذر تشغيل التقييم الأكاديمي بالذكاء الاصطناعي.");
   const j = await r.json();
   const out = j.output_text || (j.output||[]).flatMap((x:any)=>x.content||[]).map((x:any)=>x.text||"").join("");
-  const parsed = JSON.parse(out.replace(/\`\`\`json|\`\`\`/g,"").trim());
+  const parsed = JSON.parse(out.replace(/```json|```/g,"").trim());
   return {score:Math.max(0,Math.min(20,Number(parsed.score)||0)),feedback:String(parsed.feedback||"")};
 }
 
@@ -157,7 +157,21 @@ export async function POST(request: NextRequest) {
       const {error}=await sb.from("research_submissions").update({academic_score:score,academic_feedback:String(body.feedback||"").trim()||null,status:"approved",reviewed_by:admin.id,reviewed_at:new Date().toISOString(),updated_at:new Date().toISOString()}).eq("id",body.id);
       if(error)throw error;return NextResponse.json({ok:true});
     }
-    if(action==="submission_delete") {\n      const id=String(body.id||"").trim();\n      if(!id) return NextResponse.json({error:"معرّف البحث غير صالح."},{status:400});\n      const {data:sub,error:readError}=await sb.from("research_submissions").select("id,file_path").eq("id",id).maybeSingle();\n      if(readError) throw readError;\n      if(!sub) return NextResponse.json({error:"البحث غير موجود أو سبق حذفه."},{status:404});\n      if(sub.file_path) {\n        const {error:storageError}=await sb.storage.from("research-papers").remove([sub.file_path]);\n        if(storageError) throw new Error("تعذر حذف ملف البحث من التخزين: "+storageError.message);\n      }\n      const {error:deleteError}=await sb.from("research_submissions").delete().eq("id",id);\n      if(deleteError) throw deleteError;\n      return NextResponse.json({ok:true});\n    }\n    if(action==="download") {
+    if(action==="submission_delete") {
+      const id=String(body.id||"").trim();
+      if(!id) return NextResponse.json({error:"معرّف البحث غير صالح."},{status:400});
+      const {data:sub,error:readError}=await sb.from("research_submissions").select("id,file_path").eq("id",id).maybeSingle();
+      if(readError) throw readError;
+      if(!sub) return NextResponse.json({error:"البحث غير موجود أو سبق حذفه."},{status:404});
+      if(sub.file_path) {
+        const {error:storageError}=await sb.storage.from("research-papers").remove([sub.file_path]);
+        if(storageError) throw new Error("تعذر حذف ملف البحث من التخزين: "+storageError.message);
+      }
+      const {error:deleteError}=await sb.from("research_submissions").delete().eq("id",id);
+      if(deleteError) throw deleteError;
+      return NextResponse.json({ok:true});
+    }
+    if(action==="download") {
       const {data:sub}=await sb.from("research_submissions").select("file_path").eq("id",body.id).single();
       if(!sub) return NextResponse.json({error:"البحث غير موجود."},{status:404});
       const {data,error}=await sb.storage.from("research-papers").createSignedUrl(sub.file_path,300);
