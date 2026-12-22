@@ -105,6 +105,16 @@ export async function POST(request: NextRequest) {
     const sb=supabase(), bodyType=request.headers.get("content-type")||"";
     const body=bodyType.includes("application/json")?await request.json():{};
     const action=String(body.action||"");
+    if(action==="find_existing") {
+      const civil=String(body.civil_id||"").replace(/\\D/g,"");
+      const {data:trainee}=await sb.from("trainees").select("id,full_name,civil_id").eq("civil_id",civil).eq("active",true).maybeSingle();
+      if(!trainee) return NextResponse.json({error:"المتدرب غير موجود أو غير نشط."},{status:404});
+      const {data:existing,error}=await sb.from("research_submissions").select("id,topic_id,status,plagiarism_percent,plagiarism_summary,academic_score,academic_feedback").eq("trainee_id",trainee.id).order("created_at",{ascending:false}).limit(1).maybeSingle();
+      if(error) throw error;
+      if(!existing) return NextResponse.json({exists:false,trainee});
+      if(existing.status==="pending_confirmation") return NextResponse.json({exists:true,draft:true,submission:existing,trainee});
+      return NextResponse.json({exists:true,draft:false,status:existing.status,trainee});
+    }
     if(action==="prepare_upload") {
       const civil=String(body.civil_id||"").replace(/\D/g,""),topicId=String(body.topic_id||"");
       const fileName=String(body.file_name||"").slice(0,240),fileSize=Number(body.file_size||0);
