@@ -38,7 +38,7 @@ export default function AdminResearch(){
       </tr></thead>
       <tbody>{subs.map((s,i)=><tr key={s.id} style={{background:i%2===0?"#fff":"#f9fbfa"}}>
         <td style={td}><div style={{fontWeight:800,color:"#183c36"}}>{s.trainees?.full_name||"—"}</div><small style={mutedText}>{s.trainees?.civil_id||"—"}</small></td>
-        <td style={td}><div style={{fontWeight:700}}>{s.research_topics?.title||"—"}</div><small style={mutedText}>{s.file_name||"ملف البحث"}</small></td>
+        <td style={td}><div style={{fontWeight:700,overflowWrap:"anywhere" as const}}>{s.research_topics?.title||"—"}</div></td>
         <td style={td}><span style={metricPill}>{s.plagiarism_percent??"—"}{s.plagiarism_percent!=null?"%":""}</span></td>
         <td style={td}><strong>{s.academic_score??"—"}</strong><span style={mutedText}> / 20</span></td>
         <td style={td}><span style={statusPill}>{s.status||"قيد المراجعة"}</span></td>
@@ -57,9 +57,9 @@ const sectionHeader={display:"flex",justifyContent:"space-between",alignItems:"c
 const toolbarActions={display:"flex",alignItems:"center",gap:10,flexWrap:"wrap" as const};
 const emptyState={padding:28,textAlign:"center" as const,background:"#f7faf9",border:"1px dashed #cfe3dd",borderRadius:14,color:"#687b78",fontWeight:700};
 const tableWrap={width:"100%",overflowX:"auto" as const,border:"1px solid #e5eeeb",borderRadius:14};
-const researchTable={width:"100%",minWidth:900,borderCollapse:"separate" as const,borderSpacing:0,textAlign:"right" as const,fontSize:14};
-const th={padding:"15px 14px",background:"#edf6f2",color:"#315b52",fontWeight:800,whiteSpace:"nowrap" as const,borderBottom:"1px solid #dceae5"};
-const td={padding:"15px 14px",verticalAlign:"middle" as const,borderBottom:"1px solid #edf2f1",lineHeight:1.7};
+const researchTable={width:"100%",minWidth:900,tableLayout:"fixed" as const,borderCollapse:"separate" as const,borderSpacing:0,textAlign:"right" as const,fontSize:14};
+const th={width:"16.666%",padding:"15px 10px",background:"#edf6f2",color:"#315b52",fontWeight:800,whiteSpace:"normal" as const,borderBottom:"1px solid #dceae5",textAlign:"right" as const};
+const td={width:"16.666%",padding:"15px 10px",verticalAlign:"middle" as const,borderBottom:"1px solid #edf2f1",lineHeight:1.7,overflowWrap:"anywhere" as const};
 const mutedText={color:"#82918d",fontSize:12,display:"inline-block" as const,marginTop:3};
 const metricPill={display:"inline-block",padding:"4px 10px",borderRadius:20,background:"#f0f6f3",color:"#087f69",fontWeight:800};
 const statusPill={display:"inline-block",padding:"5px 10px",borderRadius:20,background:"#fff7e8",color:"#946200",fontSize:12,fontWeight:800,whiteSpace:"nowrap" as const};
