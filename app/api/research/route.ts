@@ -33,33 +33,46 @@ function similarity(a: string, b: string) {
 }
 
 async function aiReview(text: string, topic: string) {
-  const key = process.env.OPENAI_API_KEY;
-  if (!key) throw new Error("مفتاح OPENAI_API_KEY غير مضبوط في إعدادات Vercel.");
-  const model = process.env.OPENAI_RESEARCH_MODEL || "gpt-5.6-luna";
-  const clipped = text.slice(0, 50000);
-  const prompt = `قيّم البحث الأكاديمي التالي للمتدرب على موضوع: ${topic}.
-أعط درجة من 20 وفق: وضوح المشكلة 3، التنظيم والمنهجية 4، جودة المحتوى والتحليل 5، الاستدلال والمراجع 3، اللغة والتنسيق 3، ثم اذكر ملاحظات عملية.
-أعد JSON فقط بالشكل: {"score":number,"feedback":"string"}.
-البحث:
-${clipped}`;
-  const r = await fetch("https://api.openai.com/v1/responses", {
-    method:"POST",
-    headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},
-    body:JSON.stringify({model,input:prompt,text:{format:{type:"json_object"}}})
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) throw new Error("مفتاح GEMINI_API_KEY غير مضبوط في إعدادات Vercel.");
+  const model = process.env.GEMINI_RESEARCH_MODEL || "gemini-3.8-flash";
+  const prompt = `أنت مقيّم أكاديمي للأبحاث التدريبية. قيّم البحث حول موضوع: ${topic}.
+امنح درجة من 20 وفق المعايير: وضوح المشكلة والأهداف 3، التنظيم والمنهجية 4، جودة المحتوى والتحليل 5، الاستدلال والمراجع 3، اللغة والتنسيق 3، الأصالة والارتباط بالموضوع 2.
+قدم ملاحظات عربية عملية ومحددة. لا تفترض وجود مراجع أو معلومات غير موجودة.
+أعد JSON فقط بالشكل {"score":number,"feedback":"string"}.
+نص البحث:
+${text.slice(0, 50000)}`;
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    method: "POST",
+    headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      generationConfig: {
+        temperature: 0.2,
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: "OBJECT",
+          properties: { score: { type: "NUMBER" }, feedback: { type: "STRING" } },
+          required: ["score", "feedback"]
+        }
+      }
+    }),
+    signal: AbortSignal.timeout(90000)
   });
   if (!r.ok) {
-    const detail=(await r.text()).slice(0,1200);
-    throw new Error(`فشل طلب التقييم من OpenAI (HTTP ${r.status}) باستخدام النموذج ${model}: ${detail}`);
+    const detail = (await r.text()).slice(0, 1200);
+    throw new Error(`فشل التقييم عبر Google Gemini (HTTP ${r.status}) باستخدام النموذج ${model}: ${detail}`);
   }
   const j = await r.json();
-  const out = j.output_text || (j.output||[]).flatMap((x:any)=>x.content||[]).map((x:any)=>x.text||"").join("");
-  if(!out.trim()) throw new Error("استجاب نموذج الذكاء الاصطناعي دون نص تقييم.");
-  let parsed:any;
-  try { parsed=JSON.parse(out.replace(/```json|```/g,"").trim()); }
-  catch { throw new Error("تعذر قراءة نتيجة التقييم كـ JSON: "+out.slice(0,500)); }
-  const score=Number(parsed.score);
-  if(!Number.isFinite(score)) throw new Error("نتيجة التقييم لا تحتوي درجة رقمية صحيحة.");
-  return {score:Math.max(0,Math.min(20,score)),feedback:String(parsed.feedback||"")};
+  const out = (j.candidates || []).flatMap((c: any) => c.content?.parts || []).map((p: any) => p.text || "").join("").trim();
+  if (!out) throw new Error("أعاد Google Gemini استجابة دون نص تقييم: " + (j.promptFeedback?.blockReason || j.candidates?.[0]?.finishReason || "لا توجد تفاصيل"));
+  let parsed: any;
+  try { parsed = JSON.parse(out.replace(/\x60\x60\x60json|\x60\x60\x60/g, "").trim()); }
+  catch { throw new Error("تعذر قراءة نتيجة تقييم Gemini كـ JSON: " + out.slice(0, 500)); }
+  const score = Number(parsed.score), feedback = String(parsed.feedback || "").trim();
+  if (!Number.isFinite(score) || score < 0 || score > 20) throw new Error("نتيجة Gemini لا تحتوي درجة صحيحة من 20.");
+  if (!feedback) throw new Error("لم يقدم Gemini ملاحظات أكاديمية؛ بقيت المسودة محفوظة ويمكن إعادة التقييم.");
+  return { score, feedback };
 }
 
 export async function GET(request: NextRequest) {
