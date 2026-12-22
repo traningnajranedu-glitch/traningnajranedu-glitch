@@ -69,7 +69,7 @@ export async function GET(request: NextRequest) {
     if(!admin) return NextResponse.json({error:"غير مصرح."},{status:401});
     // تحميل الأبحاث مع بيانات المتدرب والعنوان عبر استعلامات منفصلة لضمان ظهورها
     // في لوحة المدير حتى لو لم يتعرف PostgREST على العلاقات المتداخلة.
-    const {data:rows,error}=await sb.from("research_submissions").select("*").order("created_at",{ascending:false});
+    const {data:rows,error}=await sb.from("research_submissions").select("*").neq("status","pending_confirmation").order("created_at",{ascending:false});
     if(error) throw error;
     const traineeIds=[...new Set((rows||[]).map((x:any)=>x.trainee_id).filter(Boolean))];
     const topicIds=[...new Set((rows||[]).map((x:any)=>x.topic_id).filter(Boolean))];
@@ -124,16 +124,16 @@ export async function POST(request: NextRequest) {
       const path=`${trainee.id}/${crypto.randomUUID()}.pdf`;
       const up=await sb.storage.from("research-papers").upload(path,bytes,{contentType:"application/pdf",upsert:false});
       if(up.error) throw up.error;
-      const ins=await sb.from("research_submissions").insert({trainee_id:trainee.id,topic_id:topicId,file_name:file.name,file_path:path,file_size:file.size,mime_type:"application/pdf",extracted_text:text,status:"plagiarism_checked",plagiarism_percent:plagiarism,plagiarism_summary:summary}).select("id,status,plagiarism_percent,plagiarism_summary").single();
+      const ins=await sb.from("research_submissions").insert({trainee_id:trainee.id,topic_id:topicId,file_name:file.name,file_path:path,file_size:file.size,mime_type:"application/pdf",extracted_text:text,status:"pending_confirmation",plagiarism_percent:plagiarism,plagiarism_summary:summary}).select("id,status,plagiarism_percent,plagiarism_summary").single();
       if(ins.error) throw ins.error;
       return NextResponse.json({submission:ins.data,trainee});
     }
     const body=await request.json(), action=String(body.action||"");
-    if(action==="confirm") {
+    if(action==="cancel_draft") {\n      const civil=String(body.civil_id||"").replace(/\\D/g,""), id=String(body.submission_id||"");\n      const {data:t}=await sb.from("trainees").select("id").eq("civil_id",civil).eq("active",true).maybeSingle();\n      if(!t) return NextResponse.json({error:"المتدرب غير موجود."},{status:404});\n      const {data:sub,error:readError}=await sb.from("research_submissions").select("id,file_path,status").eq("id",id).eq("trainee_id",t.id).maybeSingle();\n      if(readError) throw readError;\n      if(!sub || sub.status!=="pending_confirmation") return NextResponse.json({error:"لا يمكن إلغاء هذا البحث بعد تأكيد إرساله."},{status:409});\n      if(sub.file_path){const {error:storageError}=await sb.storage.from("research-papers").remove([sub.file_path]);if(storageError) throw storageError;}\n      const {error:deleteError}=await sb.from("research_submissions").delete().eq("id",id).eq("trainee_id",t.id);\n      if(deleteError) throw deleteError;\n      return NextResponse.json({ok:true});\n    }\n    if(action==="confirm") {
       const civil=String(body.civil_id||"").replace(/\D/g,""), id=String(body.submission_id||"");
       const {data:t}=await sb.from("trainees").select("id").eq("civil_id",civil).eq("active",true).maybeSingle();
       if(!t) return NextResponse.json({error:"المتدرب غير موجود."},{status:404});
-      const {data:sub}=await sb.from("research_submissions").select("id,trainee_id,topic_id,extracted_text,research_topics(title)").eq("id",id).eq("trainee_id",t.id).single();
+      const {data:sub}=await sb.from("research_submissions").select("id,trainee_id,topic_id,extracted_text,status,research_topics(title)").eq("id",id).eq("trainee_id",t.id).single();
       if(!sub) return NextResponse.json({error:"البحث غير موجود."},{status:404});
       const review=await aiReview(sub.extracted_text||"",(sub as any).research_topics?.title||"");
       const {data:updated,error}=await sb.from("research_submissions").update({status:"ai_reviewed",confirmed_at:new Date().toISOString(),reviewed_at:new Date().toISOString(),academic_score:review.score,academic_feedback:review.feedback,updated_at:new Date().toISOString()}).eq("id",id).select("id,status,academic_score,academic_feedback,plagiarism_percent").single();
