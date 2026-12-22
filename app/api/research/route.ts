@@ -32,49 +32,122 @@ function similarity(a: string, b: string) {
   return Math.min(100, hits/grams.size*100);
 }
 
+const RETRYABLE_GEMINI_STATUSES = new Set([429, 500, 502, 503, 504]);
+
+const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+async function requestGemini(model: string, key: string, prompt: string, attempts: number) {
+  let lastError: any;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try {
+      const response = await fetch(
+        \`https://generativelanguage.googleapis.com/v1beta/models/\${encodeURIComponent(model)}:generateContent\`,
+        {
+          method: "POST",
+          headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            generationConfig: {
+              temperature: 0.2,
+              responseMimeType: "application/json",
+              responseSchema: {
+                type: "OBJECT",
+                properties: { score: { type: "NUMBER" }, feedback: { type: "STRING" } },
+                required: ["score", "feedback"]
+              }
+            }
+          }),
+          signal: AbortSignal.timeout(45000)
+        }
+      );
+
+      if (response.ok) return await response.json();
+
+      const detail = (await response.text()).slice(0, 1200);
+      const error: any = new Error(
+        \`فشل التقييم عبر Google Gemini (HTTP \${response.status}) باستخدام النموذج \${model}: \${detail}\`
+      );
+      error.status = response.status;
+      lastError = error;
+
+      if (!RETRYABLE_GEMINI_STATUSES.has(response.status) || attempt === attempts - 1) {
+        throw error;
+      }
+
+      const retryAfter = Number(response.headers.get("retry-after"));
+      const delay = Number.isFinite(retryAfter) && retryAfter > 0
+        ? Math.min(retryAfter * 1000, 10000)
+        : [2000, 5000, 10000][attempt] || 10000;
+      await wait(delay);
+    } catch (error: any) {
+      if (error?.status) throw error;
+      lastError = error;
+      if (attempt === attempts - 1) break;
+      await wait([2000, 5000, 10000][attempt] || 10000);
+    }
+  }
+  throw lastError || new Error(\`تعذر الاتصال بنموذج Gemini \${model}.\`);
+}
+
 async function aiReview(text: string, topic: string) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error("مفتاح GEMINI_API_KEY غير مضبوط في إعدادات Vercel.");
-  const model = process.env.GEMINI_RESEARCH_MODEL || "gemini-3.8-flash";
-  const prompt = `أنت مقيّم أكاديمي للأبحاث التدريبية. قيّم البحث حول موضوع: ${topic}.
+
+  const primaryModel = process.env.GEMINI_RESEARCH_MODEL || "gemini-3.8-flash";
+  const fallbackModel = process.env.GEMINI_RESEARCH_FALLBACK_MODEL || "gemini-3.5-flash-lite";
+  const prompt = \`أنت مقيّم أكاديمي للأبحاث التدريبية. قيّم البحث حول موضوع: \${topic}.
 امنح درجة من 20 وفق المعايير: وضوح المشكلة والأهداف 3، التنظيم والمنهجية 4، جودة المحتوى والتحليل 5، الاستدلال والمراجع 3، اللغة والتنسيق 3، الأصالة والارتباط بالموضوع 2.
 قدم ملاحظات عربية عملية ومحددة. لا تفترض وجود مراجع أو معلومات غير موجودة.
 أعد JSON فقط بالشكل {"score":number,"feedback":"string"}.
 نص البحث:
-${text.slice(0, 50000)}`;
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-    method: "POST",
-    headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.2,
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: "OBJECT",
-          properties: { score: { type: "NUMBER" }, feedback: { type: "STRING" } },
-          required: ["score", "feedback"]
-        }
-      }
-    }),
-    signal: AbortSignal.timeout(90000)
-  });
-  if (!r.ok) {
-    const detail = (await r.text()).slice(0, 1200);
-    throw new Error(`فشل التقييم عبر Google Gemini (HTTP ${r.status}) باستخدام النموذج ${model}: ${detail}`);
+\${text.slice(0, 50000)}\`;
+
+  let result: any;
+  try {
+    result = await requestGemini(primaryModel, key, prompt, 3);
+  } catch (primaryError: any) {
+    if (!RETRYABLE_GEMINI_STATUSES.has(primaryError?.status) || fallbackModel === primaryModel) {
+      throw primaryError;
+    }
+    try {
+      result = await requestGemini(fallbackModel, key, prompt, 2);
+    } catch (fallbackError: any) {
+      throw new Error(
+        \`تعذر التقييم بعد إعادة المحاولة على النموذج الأساسي \${primaryModel} ثم الاحتياطي \${fallbackModel}. \${fallbackError?.message || "خطأ غير معروف"}\`
+      );
+    }
   }
-  const j = await r.json();
-  const out = (j.candidates || []).flatMap((c: any) => c.content?.parts || []).map((p: any) => p.text || "").join("").trim();
-  if (!out) throw new Error("أعاد Google Gemini استجابة دون نص تقييم: " + (j.promptFeedback?.blockReason || j.candidates?.[0]?.finishReason || "لا توجد تفاصيل"));
+
+  const out = (result.candidates || [])
+    .flatMap((candidate: any) => candidate.content?.parts || [])
+    .map((part: any) => part.text || "")
+    .join("")
+    .trim();
+
+  if (!out) {
+    throw new Error(
+      "أعاد Google Gemini استجابة دون نص تقييم: " +
+      (result.promptFeedback?.blockReason || result.candidates?.[0]?.finishReason || "لا توجد تفاصيل")
+    );
+  }
+
   let parsed: any;
-  try { parsed = JSON.parse(out.replace(/\x60\x60\x60json|\x60\x60\x60/g, "").trim()); }
-  catch { throw new Error("تعذر قراءة نتيجة تقييم Gemini كـ JSON: " + out.slice(0, 500)); }
-  const score = Number(parsed.score), feedback = String(parsed.feedback || "").trim();
-  if (!Number.isFinite(score) || score < 0 || score > 20) throw new Error("نتيجة Gemini لا تحتوي درجة صحيحة من 20.");
-  if (!feedback) throw new Error("لم يقدم Gemini ملاحظات أكاديمية؛ بقيت المسودة محفوظة ويمكن إعادة التقييم.");
+  try {
+    parsed = JSON.parse(out.replace(/\x60{3}json|\x60{3}/g, "").trim());
+  } catch {
+    throw new Error("تعذر قراءة نتيجة تقييم Gemini كـ JSON: " + out.slice(0, 500));
+  }
+
+  const score = Number(parsed.score);
+  const feedback = String(parsed.feedback || "").trim();
+  if (!Number.isFinite(score) || score < 0 || score > 20) {
+    throw new Error("نتيجة Gemini لا تحتوي درجة صحيحة من 20.");
+  }
+  if (!feedback) {
+    throw new Error("لم يقدم Gemini ملاحظات أكاديمية؛ بقيت المسودة محفوظة ويمكن إعادة التقييم.");
+  }
   return { score, feedback };
 }
-
 export async function GET(request: NextRequest) {
   try {
     const sb=supabase(), action=request.nextUrl.searchParams.get("action")||"topics";
