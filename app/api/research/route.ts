@@ -129,7 +129,19 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({submission:ins.data,trainee});
     }
     const body=await request.json(), action=String(body.action||"");
-    if(action==="cancel_draft") {\n      const civil=String(body.civil_id||"").replace(/\\D/g,""), id=String(body.submission_id||"");\n      const {data:t}=await sb.from("trainees").select("id").eq("civil_id",civil).eq("active",true).maybeSingle();\n      if(!t) return NextResponse.json({error:"المتدرب غير موجود."},{status:404});\n      const {data:sub,error:readError}=await sb.from("research_submissions").select("id,file_path,status").eq("id",id).eq("trainee_id",t.id).maybeSingle();\n      if(readError) throw readError;\n      if(!sub || sub.status!=="pending_confirmation") return NextResponse.json({error:"لا يمكن إلغاء هذا البحث بعد تأكيد إرساله."},{status:409});\n      if(sub.file_path){const {error:storageError}=await sb.storage.from("research-papers").remove([sub.file_path]);if(storageError) throw storageError;}\n      const {error:deleteError}=await sb.from("research_submissions").delete().eq("id",id).eq("trainee_id",t.id);\n      if(deleteError) throw deleteError;\n      return NextResponse.json({ok:true});\n    }\n    if(action==="confirm") {
+    if(action==="cancel_draft") {
+      const civil=String(body.civil_id||"").replace(/\\D/g,""), id=String(body.submission_id||"");
+      const {data:t}=await sb.from("trainees").select("id").eq("civil_id",civil).eq("active",true).maybeSingle();
+      if(!t) return NextResponse.json({error:"المتدرب غير موجود."},{status:404});
+      const {data:sub,error:readError}=await sb.from("research_submissions").select("id,file_path,status").eq("id",id).eq("trainee_id",t.id).maybeSingle();
+      if(readError) throw readError;
+      if(!sub || sub.status!=="pending_confirmation") return NextResponse.json({error:"لا يمكن إلغاء هذا البحث بعد تأكيد إرساله."},{status:409});
+      if(sub.file_path){const {error:storageError}=await sb.storage.from("research-papers").remove([sub.file_path]);if(storageError) throw storageError;}
+      const {error:deleteError}=await sb.from("research_submissions").delete().eq("id",id).eq("trainee_id",t.id);
+      if(deleteError) throw deleteError;
+      return NextResponse.json({ok:true});
+    }
+    if(action==="confirm") {
       const civil=String(body.civil_id||"").replace(/\D/g,""), id=String(body.submission_id||"");
       const {data:t}=await sb.from("trainees").select("id").eq("civil_id",civil).eq("active",true).maybeSingle();
       if(!t) return NextResponse.json({error:"المتدرب غير موجود."},{status:404});
