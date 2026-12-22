@@ -68,17 +68,25 @@ async function requestGemini(model:string,key:string,prompt:string,attempts:numb
 async function generateWithGemini(prompt:string){
   const key=process.env.GEMINI_API_KEY;
   if(!key)throw new Error("مفتاح GEMINI_API_KEY غير مضبوط في إعدادات Vercel.");
-  const primary=process.env.GEMINI_QUESTIONS_MODEL||"gemini-3.8-flash";
-  const fallback=process.env.GEMINI_QUESTIONS_FALLBACK_MODEL||"gemini-3.5-flash-lite";
-  try{
-    return await requestGemini(primary,key,prompt,3);
-  }catch(error:any){
-    if(!RETRYABLE_STATUSES.has(error?.status)||fallback===primary)throw error;
-    try{return await requestGemini(fallback,key,prompt,2)}
-    catch(fallbackError:any){
-      throw new Error(`تعذر التوليد بعد إعادة المحاولة على النموذج الأساسي ${primary} ثم الاحتياطي ${fallback}. ${fallbackError?.message||"خطأ غير معروف"}`);
+
+  // ترتيب النماذج قابل للتخصيص من إعدادات Vercel دون تعديل الكود.
+  const models=[
+    process.env.GEMINI_QUESTIONS_MODEL||"gemini-3.8-flash",
+    process.env.GEMINI_QUESTIONS_FALLBACK_MODEL||"gemini-3.5-flash-lite",
+    process.env.GEMINI_QUESTIONS_TERTIARY_MODEL||"gemini-3.1-flash-lite"
+  ].filter((model,index,all)=>!!model&&all.indexOf(model)===index);
+
+  const failures:string[]=[];
+  for(const model of models){
+    try{
+      return await requestGemini(model,key,prompt,2);
+    }catch(error:any){
+      failures.push(`${model}: ${error?.message||"خطأ غير معروف"}`);
+      // أخطاء المفتاح أو الطلب أو الصلاحيات لن تُحل بتغيير النموذج.
+      if(error?.status&&!RETRYABLE_STATUSES.has(error.status))throw error;
     }
   }
+  throw new Error("تعذر التوليد عبر جميع نماذج Google Gemini بعد إعادة المحاولة. "+failures.join(" | "));
 }
 
 export async function POST(request:NextRequest){
