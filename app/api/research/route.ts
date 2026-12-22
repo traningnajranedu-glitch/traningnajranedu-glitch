@@ -163,6 +163,22 @@ export async function POST(request: NextRequest) {
       const {data,error}=await sb.storage.from("research-papers").createSignedUrl(sub.file_path,300);
       if(error) throw error;return NextResponse.json({url:data.signedUrl});
     }
+    if(action==="submission_delete") {
+      const id=String(body.id||"").trim();
+      if(!id) return NextResponse.json({error:"معرّف البحث مطلوب."},{status:400});
+      const {data:sub,error:lookupError}=await sb.from("research_submissions").select("id,file_path").eq("id",id).maybeSingle();
+      if(lookupError) throw lookupError;
+      if(!sub) return NextResponse.json({error:"البحث غير موجود أو سبق حذفه."},{status:404});
+      const {data:deleted,error:deleteError}=await sb.from("research_submissions").delete().eq("id",id).select("id").maybeSingle();
+      if(deleteError) throw deleteError;
+      if(!deleted) return NextResponse.json({error:"تعذر حذف البحث. حدّث الصفحة ثم حاول مرة أخرى."},{status:409});
+      const {error:storageError}=await sb.storage.from("research-papers").remove([sub.file_path]);
+      if(storageError) {
+        console.error("Research submission deleted but PDF cleanup failed:",storageError);
+        return NextResponse.json({ok:true,warning:"تم حذف سجل البحث، لكن تعذر حذف ملف PDF من التخزين. يرجى مراجعة مسؤول النظام."});
+      }
+      return NextResponse.json({ok:true});
+    }
     return NextResponse.json({error:"إجراء غير معروف."},{status:400});
   } catch(e:any) { return NextResponse.json({error:e.message||"حدث خطأ غير متوقع."},{status:500}); }
 }
