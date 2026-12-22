@@ -1,7 +1,6 @@
 "use client";
 import {useEffect,useState} from "react";
 import {createClient} from "@supabase/supabase-js";
-const browserSupabase=createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
 export default function ResearchPage(){
  const [civil,setCivil]=useState(""),[enabled,setEnabled]=useState(false),[settingsLoaded,setSettingsLoaded]=useState(false),[topics,setTopics]=useState<any[]>([]),[topic,setTopic]=useState(""),[file,setFile]=useState<File|null>(null),[stage,setStage]=useState<"login"|"upload"|"review"|"done">("login"),[busy,setBusy]=useState(false),[error,setError]=useState(""),[msg,setMsg]=useState(""),[submission,setSubmission]=useState<any>(null),[trainee,setTrainee]=useState<any>(null);
  const load=async()=>{try{const r=await fetch("/api/research?action=topics",{cache:"no-store"});const d=await r.json();if(!r.ok)throw new Error(d.error||"تعذر تحميل إعدادات خدمة الأبحاث.");setEnabled(d.enabled===true);setTopics(d.topics||[]);}catch(e:any){setError(e?.message||"تعذر تحميل خدمة الأبحاث.");}finally{setSettingsLoaded(true)}};
@@ -10,6 +9,10 @@ export default function ResearchPage(){
  const upload=async()=>{setError("");setMsg("");if(!topic||!file){setError("اختر عنوان البحث وأرفق ملف PDF.");return}setBusy(true);try{
    const prep=await fetch("/api/research",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"prepare_upload",civil_id:civil,topic_id:topic,file_name:file.name,file_size:file.size,mime_type:file.type})});
    const pd=await prep.json();if(!prep.ok)throw new Error(pd.error||"تعذر تجهيز رفع الملف.");
+   const supabaseUrl=process.env.NEXT_PUBLIC_SUPABASE_URL;
+   const supabaseAnonKey=process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+   if(!supabaseUrl||!supabaseAnonKey) throw new Error("إعدادات Supabase العامة غير مكتملة في Vercel. أضف NEXT_PUBLIC_SUPABASE_URL و NEXT_PUBLIC_SUPABASE_ANON_KEY ثم أعد النشر.");
+   const browserSupabase=createClient(supabaseUrl,supabaseAnonKey);
    const up=await browserSupabase.storage.from("research-papers").uploadToSignedUrl(pd.path,pd.token,file,{contentType:"application/pdf"});
    if(up.error)throw new Error("تعذر رفع ملف PDF إلى التخزين: "+up.error.message);
    const r=await fetch("/api/research",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"finalize_upload",civil_id:civil,topic_id:topic,path:pd.path,file_name:file.name,file_size:file.size})});
