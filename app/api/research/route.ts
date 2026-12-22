@@ -34,7 +34,8 @@ function similarity(a: string, b: string) {
 
 async function aiReview(text: string, topic: string) {
   const key = process.env.OPENAI_API_KEY;
-  if (!key) return { score: null, feedback: "لم يتم ضبط OPENAI_API_KEY؛ يمكن لمدير النظام التقييم يدويًا." };
+  if (!key) throw new Error("مفتاح OPENAI_API_KEY غير مضبوط في إعدادات Vercel.");
+  const model = process.env.OPENAI_RESEARCH_MODEL || "gpt-5.6-luna";
   const clipped = text.slice(0, 50000);
   const prompt = `قيّم البحث الأكاديمي التالي للمتدرب على موضوع: ${topic}.
 أعط درجة من 20 وفق: وضوح المشكلة 3، التنظيم والمنهجية 4، جودة المحتوى والتحليل 5، الاستدلال والمراجع 3، اللغة والتنسيق 3، ثم اذكر ملاحظات عملية.
@@ -42,14 +43,23 @@ async function aiReview(text: string, topic: string) {
 البحث:
 ${clipped}`;
   const r = await fetch("https://api.openai.com/v1/responses", {
-    method:"POST", headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},
-    body:JSON.stringify({model:process.env.OPENAI_RESEARCH_MODEL||"gpt-5.6-luna",input:prompt})
+    method:"POST",
+    headers:{Authorization:"Bearer "+key,"Content-Type":"application/json"},
+    body:JSON.stringify({model,input:prompt,text:{format:{type:"json_object"}}})
   });
-  if (!r.ok) throw new Error("تعذر تشغيل التقييم الأكاديمي بالذكاء الاصطناعي.");
+  if (!r.ok) {
+    const detail=(await r.text()).slice(0,1200);
+    throw new Error(`فشل طلب التقييم من OpenAI (HTTP ${r.status}) باستخدام النموذج ${model}: ${detail}`);
+  }
   const j = await r.json();
   const out = j.output_text || (j.output||[]).flatMap((x:any)=>x.content||[]).map((x:any)=>x.text||"").join("");
-  const parsed = JSON.parse(out.replace(/```json|```/g,"").trim());
-  return {score:Math.max(0,Math.min(20,Number(parsed.score)||0)),feedback:String(parsed.feedback||"")};
+  if(!out.trim()) throw new Error("استجاب نموذج الذكاء الاصطناعي دون نص تقييم.");
+  let parsed:any;
+  try { parsed=JSON.parse(out.replace(/```json|```/g,"").trim()); }
+  catch { throw new Error("تعذر قراءة نتيجة التقييم كـ JSON: "+out.slice(0,500)); }
+  const score=Number(parsed.score);
+  if(!Number.isFinite(score)) throw new Error("نتيجة التقييم لا تحتوي درجة رقمية صحيحة.");
+  return {score:Math.max(0,Math.min(20,score)),feedback:String(parsed.feedback||"")};
 }
 
 export async function GET(request: NextRequest) {
