@@ -130,7 +130,7 @@ export async function POST(request: NextRequest) {
     }
     const body=await request.json(), action=String(body.action||"");
     if(action==="cancel_draft") {
-      const civil=String(body.civil_id||"").replace(/\\D/g,""), id=String(body.submission_id||"");
+      const civil=String(body.civil_id||"").replace(/\D/g,""), id=String(body.submission_id||"");
       const {data:t}=await sb.from("trainees").select("id").eq("civil_id",civil).eq("active",true).maybeSingle();
       if(!t) return NextResponse.json({error:"المتدرب غير موجود."},{status:404});
       const {data:sub,error:readError}=await sb.from("research_submissions").select("id,file_path,status").eq("id",id).eq("trainee_id",t.id).maybeSingle();
@@ -147,6 +147,7 @@ export async function POST(request: NextRequest) {
       if(!t) return NextResponse.json({error:"المتدرب غير موجود."},{status:404});
       const {data:sub}=await sb.from("research_submissions").select("id,trainee_id,topic_id,extracted_text,status,research_topics(title)").eq("id",id).eq("trainee_id",t.id).single();
       if(!sub) return NextResponse.json({error:"البحث غير موجود."},{status:404});
+      if(sub.status!=="pending_confirmation") return NextResponse.json({error:"سبق تأكيد إرسال هذا البحث أو لا يمكن تأكيده."},{status:409});
       const review=await aiReview(sub.extracted_text||"",(sub as any).research_topics?.title||"");
       const {data:updated,error}=await sb.from("research_submissions").update({status:"ai_reviewed",confirmed_at:new Date().toISOString(),reviewed_at:new Date().toISOString(),academic_score:review.score,academic_feedback:review.feedback,updated_at:new Date().toISOString()}).eq("id",id).select("id,status,academic_score,academic_feedback,plagiarism_percent").single();
       if(error) throw error;
