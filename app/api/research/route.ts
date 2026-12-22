@@ -93,42 +93,55 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const sb=supabase(), bodyType=request.headers.get("content-type")||"";
-    if(bodyType.includes("multipart/form-data")) {
-      const form=await request.formData();
-      const civil=String(form.get("civil_id")||"").replace(/\D/g,"");
-      const topicId=String(form.get("topic_id")||"");
-      const file=form.get("file");
-      if(civil.length!==10 || !topicId || !(file instanceof File)) return NextResponse.json({error:"بيانات البحث غير مكتملة."},{status:400});
+    const body=bodyType.includes("application/json")?await request.json():{};
+    const action=String(body.action||"");
+    if(action==="prepare_upload") {
+      const civil=String(body.civil_id||"").replace(/\D/g,""),topicId=String(body.topic_id||"");
+      const fileName=String(body.file_name||"").slice(0,240),fileSize=Number(body.file_size||0);
+      if(civil.length!==10||!topicId||!fileName.toLowerCase().endsWith(".pdf")) return NextResponse.json({error:"بيانات البحث أو ملف PDF غير صحيحة."},{status:400});
       const {data:settings}=await sb.from("research_settings").select("enabled,max_file_size_mb").eq("id",true).single();
-      if(!settings?.enabled) return NextResponse.json({error:"خدمة إرفاق الأبحاث غير مفعلة حاليًا من مدير النظام."},{status:403});
-      if(file.type!=="application/pdf" || !file.name.toLowerCase().endsWith(".pdf")) return NextResponse.json({error:"يسمح بإرفاق ملفات PDF فقط."},{status:400});
-      const max=Number(settings.max_file_size_mb||10)*1024*1024;
-      if(file.size>max) return NextResponse.json({error:`حجم الملف يتجاوز الحد المسموح ${settings.max_file_size_mb} MB.`},{status:400});
-      const {data:trainee}=await sb.from("trainees").select("id,full_name,civil_id,active").eq("civil_id",civil).eq("active",true).maybeSingle();
+      if(!settings?.enabled) return NextResponse.json({error:"خدمة إرفاق الأبحاث غير مفعلة حاليًا."},{status:403});
+      if(fileSize<=0||fileSize>Number(settings.max_file_size_mb||10)*1024*1024) return NextResponse.json({error:`حجم الملف غير مسموح. الحد الأعلى ${settings.max_file_size_mb} MB.`},{status:400});
+      const {data:trainee}=await sb.from("trainees").select("id").eq("civil_id",civil).eq("active",true).maybeSingle();
       if(!trainee) return NextResponse.json({error:"المتدرب غير موجود أو غير نشط."},{status:404});
-      const {data:existing}=await sb.from("research_submissions").select("id,status").eq("trainee_id",trainee.id).limit(1).maybeSingle();
-      if(existing) return NextResponse.json({error:"تم إرسال البحث مسبقًا، ولا يسمح بإعادة إرسال بحث آخر لنفس المتدرب."},{status:409});
-      const {data:topic}=await sb.from("research_topics").select("id,title").eq("id",topicId).eq("is_active",true).single();
+      const {data:existing}=await sb.from("research_submissions").select("id").eq("trainee_id",trainee.id).limit(1).maybeSingle();
+      if(existing) return NextResponse.json({error:"يوجد بحث مسجل مسبقًا لهذا المتدرب."},{status:409});
+      const {data:topic}=await sb.from("research_topics").select("id").eq("id",topicId).eq("is_active",true).maybeSingle();
       if(!topic) return NextResponse.json({error:"عنوان البحث غير متاح."},{status:404});
-      const bytes=Buffer.from(await file.arrayBuffer());
-      const { CanvasFactory } = await import("pdf-parse/worker");
-      const { PDFParse } = await import("pdf-parse");
-      const parser=new PDFParse({data:bytes,CanvasFactory});
-      const parsed=await parser.getText(); await parser.destroy();
-      const text=normalizeText(parsed.text||"");
-      if(text.length<100) return NextResponse.json({error:"تعذر استخراج نص كافٍ من ملف PDF. تأكد أن الملف يحتوي نصًا قابلًا للبحث وليس صورًا ممسوحة فقط."},{status:400});
-      const {data:others}=await sb.from("research_submissions").select("extracted_text").eq("topic_id",topicId).not("extracted_text","is",null).limit(30);
-      const rates=(others||[]).map((x:any)=>similarity(text,x.extracted_text||"")).filter((n:number)=>n>0);
-      const plagiarism=rates.length?Math.round(Math.max(...rates)*10)/10:0;
-      const summary=plagiarism? "هذه نسبة تشابه نصي تقديرية مع أبحاث أخرى محفوظة في المنصة، وليست تقريرًا معتمدًا من Turnitin أو خدمة خارجية.": "لم يظهر تشابه نصي مرتفع مع الأبحاث السابقة المحفوظة في المنصة.";
       const path=`${trainee.id}/${crypto.randomUUID()}.pdf`;
-      const up=await sb.storage.from("research-papers").upload(path,bytes,{contentType:"application/pdf",upsert:false});
-      if(up.error) throw up.error;
-      const ins=await sb.from("research_submissions").insert({trainee_id:trainee.id,topic_id:topicId,file_name:file.name,file_path:path,file_size:file.size,mime_type:"application/pdf",extracted_text:text,status:"pending_confirmation",plagiarism_percent:plagiarism,plagiarism_summary:summary}).select("id,status,plagiarism_percent,plagiarism_summary").single();
-      if(ins.error) throw ins.error;
+      const {data:signed,error}=await sb.storage.from("research-papers").createSignedUploadUrl(path);
+      if(error) throw error;
+      return NextResponse.json({path,token:signed.token});
+    }
+    if(action==="finalize_upload") {
+      const civil=String(body.civil_id||"").replace(/\D/g,""),topicId=String(body.topic_id||""),path=String(body.path||"");
+      const fileName=String(body.file_name||"").slice(0,240),fileSize=Number(body.file_size||0);
+      const {data:trainee}=await sb.from("trainees").select("id,full_name,civil_id").eq("civil_id",civil).eq("active",true).maybeSingle();
+      if(!trainee||!path.startsWith(trainee.id+"/")) return NextResponse.json({error:"تعذر التحقق من ملكية ملف البحث."},{status:403});
+      const {data:settings}=await sb.from("research_settings").select("enabled,max_file_size_mb").eq("id",true).single();
+      if(!settings?.enabled||fileSize<=0||fileSize>Number(settings.max_file_size_mb||10)*1024*1024) return NextResponse.json({error:"خدمة الأبحاث غير متاحة أو حجم الملف غير مسموح."},{status:400});
+      const {data:existing}=await sb.from("research_submissions").select("id").eq("trainee_id",trainee.id).limit(1).maybeSingle();
+      if(existing) {await sb.storage.from("research-papers").remove([path]);return NextResponse.json({error:"يوجد بحث مسجل مسبقًا لهذا المتدرب."},{status:409});}
+      const {data:topic}=await sb.from("research_topics").select("id,title").eq("id",topicId).eq("is_active",true).single();
+      if(!topic) {await sb.storage.from("research-papers").remove([path]);return NextResponse.json({error:"عنوان البحث غير متاح."},{status:404});}
+      const {data:blob,error:downloadError}=await sb.storage.from("research-papers").download(path);
+      if(downloadError||!blob) throw downloadError||new Error("تعذر قراءة ملف البحث بعد رفعه.");
+      const bytes=Buffer.from(await blob.arrayBuffer());
+      const {CanvasFactory}=await import("pdf-parse/worker");
+      const {PDFParse}=await import("pdf-parse");
+      const parser=new PDFParse({data:bytes,CanvasFactory});
+      const parsed=await parser.getText();await parser.destroy();
+      const extracted=normalizeText(parsed.text||"");
+      if(extracted.length<100) {await sb.storage.from("research-papers").remove([path]);return NextResponse.json({error:"تعذر استخراج نص كافٍ من PDF. تأكد أن الملف يحتوي نصًا قابلًا للبحث وليس صورًا فقط."},{status:400});}
+      const {data:others}=await sb.from("research_submissions").select("extracted_text").eq("topic_id",topicId).not("extracted_text","is",null).limit(30);
+      const rates=(others||[]).map((x:any)=>similarity(extracted,x.extracted_text||"")).filter((n:number)=>n>0);
+      const plagiarism=rates.length?Math.round(Math.max(...rates)*10)/10:0;
+      const summary=plagiarism?"هذه نسبة تشابه نصي تقديرية مع أبحاث أخرى محفوظة في المنصة، وليست تقريرًا معتمدًا من Turnitin أو خدمة خارجية.":"لم يظهر تشابه نصي مرتفع مع الأبحاث السابقة المحفوظة في المنصة.";
+      const ins=await sb.from("research_submissions").insert({trainee_id:trainee.id,topic_id:topicId,file_name:fileName,file_path:path,file_size:fileSize,mime_type:"application/pdf",extracted_text:extracted,status:"pending_confirmation",plagiarism_percent:plagiarism,plagiarism_summary:summary}).select("id,status,plagiarism_percent,plagiarism_summary").single();
+      if(ins.error) {await sb.storage.from("research-papers").remove([path]);throw ins.error;}
       return NextResponse.json({submission:ins.data,trainee});
     }
-    const body=await request.json(), action=String(body.action||"");
+
     if(action==="cancel_draft") {
       const civil=String(body.civil_id||"").replace(/\D/g,""), id=String(body.submission_id||"");
       const {data:t}=await sb.from("trainees").select("id").eq("civil_id",civil).eq("active",true).maybeSingle();
