@@ -41,7 +41,7 @@ async function requestGemini(model: string, key: string, prompt: string, attempt
   for (let attempt = 0; attempt < attempts; attempt++) {
     try {
       const response = await fetch(
-        \`https://generativelanguage.googleapis.com/v1beta/models/\${encodeURIComponent(model)}:generateContent\`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
         {
           method: "POST",
           headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
@@ -65,7 +65,7 @@ async function requestGemini(model: string, key: string, prompt: string, attempt
 
       const detail = (await response.text()).slice(0, 1200);
       const error: any = new Error(
-        \`فشل التقييم عبر Google Gemini (HTTP \${response.status}) باستخدام النموذج \${model}: \${detail}\`
+        `فشل التقييم عبر Google Gemini (HTTP ${response.status}) باستخدام النموذج ${model}: ${detail}`
       );
       error.status = response.status;
       lastError = error;
@@ -86,7 +86,7 @@ async function requestGemini(model: string, key: string, prompt: string, attempt
       await wait([2000, 5000, 10000][attempt] || 10000);
     }
   }
-  throw lastError || new Error(\`تعذر الاتصال بنموذج Gemini \${model}.\`);
+  throw lastError || new Error(`تعذر الاتصال بنموذج Gemini ${model}.`);
 }
 
 async function aiReview(text: string, topic: string) {
@@ -95,12 +95,12 @@ async function aiReview(text: string, topic: string) {
 
   const primaryModel = process.env.GEMINI_RESEARCH_MODEL || "gemini-3.8-flash";
   const fallbackModel = process.env.GEMINI_RESEARCH_FALLBACK_MODEL || "gemini-3.5-flash-lite";
-  const prompt = \`أنت مقيّم أكاديمي للأبحاث التدريبية. قيّم البحث حول موضوع: \${topic}.
+  const prompt = `أنت مقيّم أكاديمي للأبحاث التدريبية. قيّم البحث حول موضوع: ${topic}.
 امنح درجة من 20 وفق المعايير: وضوح المشكلة والأهداف 3، التنظيم والمنهجية 4، جودة المحتوى والتحليل 5، الاستدلال والمراجع 3، اللغة والتنسيق 3، الأصالة والارتباط بالموضوع 2.
 قدم ملاحظات عربية عملية ومحددة. لا تفترض وجود مراجع أو معلومات غير موجودة.
 أعد JSON فقط بالشكل {"score":number,"feedback":"string"}.
 نص البحث:
-\${text.slice(0, 50000)}\`;
+${text.slice(0, 50000)}`;
 
   let result: any;
   try {
@@ -113,7 +113,7 @@ async function aiReview(text: string, topic: string) {
       result = await requestGemini(fallbackModel, key, prompt, 2);
     } catch (fallbackError: any) {
       throw new Error(
-        \`تعذر التقييم بعد إعادة المحاولة على النموذج الأساسي \${primaryModel} ثم الاحتياطي \${fallbackModel}. \${fallbackError?.message || "خطأ غير معروف"}\`
+        `تعذر التقييم بعد إعادة المحاولة على النموذج الأساسي ${primaryModel} ثم الاحتياطي ${fallbackModel}. ${fallbackError?.message || "خطأ غير معروف"}`
       );
     }
   }
